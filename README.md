@@ -115,6 +115,7 @@ Before hard deletion, move or commit untracked files that would prevent Git from
 The runner allows the payu `archive` and `work` links, respects locks and leaves other registrations intact.
 
 The runner uses the laboratory linked by the worktree's `archive` or `work` directory.
+When cloning the active control branch, it takes that branch's laboratory from the base directory.
 If you set `lab_path` or `PAYU_LAB_PATH`, use the same value as the generator. Relative overrides
 are resolved from the base repository. The environment variable takes precedence. A conflict with
 an existing link stops the run or sweep. Use laboratory paths without spaces, quotes or backslashes

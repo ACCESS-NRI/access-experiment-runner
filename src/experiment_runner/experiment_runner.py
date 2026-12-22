@@ -45,18 +45,9 @@ class ExperimentRunner(BaseExperiment):
             pass
         raise RuntimeError(f"Payu cannot safely sweep {path}. Use a path without spaces, quotes or escapes.")
 
-    def _laboratory(self, directory: Path, *, sweep: bool = False) -> Path | None:
+    def _linked_laboratory(self, directory: Path) -> Path | None:
         """Use the generator's laboratory when no runner override was supplied."""
         lab = self.lab_path
-        if sweep and lab is not None:
-            self._check_sweep_path(lab)
-        head = self._base_worktree_head(directory)
-        if head is None:
-            return lab
-        config_path = directory / "config.yaml"
-        config = read_config(config_path)
-        if Path(config["control_path"]) != directory.resolve():
-            raise RuntimeError(f"Unexpected control directory in {config_path}. Remove the control override.")
         for kind in ("archive", "work"):
             link = directory / kind
             if not link.is_symlink():
@@ -69,6 +60,26 @@ class ExperimentRunner(BaseExperiment):
             if lab is not None and lab != linked_lab:
                 raise RuntimeError(f"Payu laboratory {lab} conflicts with {link} -> {target}. Check lab_path.")
             lab = linked_lab
+        return lab
+
+    def _clone_laboratory(self, branch: str) -> Path | None:
+        # The control branch is a clone even in an otherwise worktree-based plan.
+        head = self.base_directory / ".git" / "HEAD"
+        if head.is_file() and head.read_text().strip() == f"ref: refs/heads/{branch}":
+            return self._linked_laboratory(self.base_directory)
+        return self.lab_path
+
+    def _laboratory(self, directory: Path, *, sweep: bool = False) -> Path | None:
+        head = self._base_worktree_head(directory)
+        lab = self._linked_laboratory(directory) if head else self._clone_laboratory(directory.parent.name)
+        if sweep and lab is not None:
+            self._check_sweep_path(lab)
+        if head is None:
+            return lab
+        config_path = directory / "config.yaml"
+        config = read_config(config_path)
+        if Path(config["control_path"]) != directory.resolve():
+            raise RuntimeError(f"Unexpected control directory in {config_path}. Remove the control override.")
         if lab is not None:
             branch = head.removeprefix("ref: refs/heads/")
             metadata = Metadata(lab / "archive", config_path=config_path, control_path=directory, branch=branch)
@@ -171,7 +182,7 @@ class ExperimentRunner(BaseExperiment):
                 keep_uuid=self.keep_uuid,
                 model_type=self.model_type,
                 config_path=self.config_path,
-                lab_path=self.lab_path,
+                lab_path=self._clone_laboratory(branch),
                 new_branch_name=self.new_branch_name,
                 restart_path=self.restart_path,
                 parent_experiment=self.parent_experiment,

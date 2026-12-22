@@ -390,3 +390,17 @@ def test_sweep_rejects_a_fixed_archive_with_another_uuid(test_path, worktree_ind
     with pytest.raises(RuntimeError, match="archive UUID"):
         exp_runner.ExperimentRunner(worktree_indata).delete_experiments(branches=["perturb_1"], hard=True)
     assert payu_sweeps == []
+
+
+def test_control_clone_and_launch_reuse_base_laboratory(test_path, worktree_indata, patch_runner, monkeypatch):
+    monkeypatch.delenv("PAYU_LAB_PATH", raising=False)
+    lab = test_path / "custom-lab"
+    (test_path / REPO_DIR / "archive").symlink_to(lab / "archive" / "control")
+    runner = exp_runner.ExperimentRunner(worktree_indata)
+    labs = []
+    monkeypatch.setattr(runner.pbsjobmanager, "pbs_job_runs", lambda path, n, lab_path: labs.append(lab_path))
+    runner.run()
+
+    assert patch_runner.payu.clone_calls[0]["kwargs"]["lab_path"] == lab
+    assert labs[0] == lab
+    assert labs[1:] == [None, None]
