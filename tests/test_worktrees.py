@@ -121,7 +121,7 @@ def test_base_worktree_head_only_recognises_worktrees_of_the_base_repository(tes
     assert runner._base_worktree_head(odd) is None
 
 
-def test_hard_delete_of_a_worktree_prunes_it_and_keeps_the_branch(test_path, worktree_indata, payu_sweeps):
+def test_hard_delete_of_a_worktree_removes_it_and_keeps_the_branch(test_path, worktree_indata, payu_sweeps):
     runner = exp_runner.ExperimentRunner(worktree_indata)
 
     runner.delete_experiments(branches=["perturb_1"], hard=True)
@@ -173,3 +173,27 @@ def test_delete_rejects_a_worktree_of_another_repo(test_path, worktree_indata, p
     with pytest.raises(RuntimeError, match="foreign"):
         exp_runner.ExperimentRunner(worktree_indata).delete_experiments(branches=["foreign"])
     assert payu_sweeps == []
+
+
+def test_locked_worktree_stops_the_entire_delete_batch(test_path, worktree_indata, payu_sweeps):
+    repo = git.Repo(test_path / REPO_DIR)
+    path = test_path / "perturb_2" / REPO_DIR
+    repo.git.worktree("lock", str(path))
+    with pytest.raises(RuntimeError, match="locked"):
+        runner = exp_runner.ExperimentRunner(worktree_indata)
+        runner.delete_experiments(branches=["perturb_1", "perturb_2"], hard=True)
+    assert payu_sweeps == []
+    assert path.is_dir()
+
+
+def test_hard_delete_preserves_missing_registrations_and_sibling_files(test_path, worktree_indata, payu_sweeps):
+    missing = test_path / "perturb_2" / REPO_DIR
+    missing.rename(test_path / "offline")
+    notes = test_path / "perturb_1" / "notes.txt"
+    notes.write_text("keep me")
+    runner = exp_runner.ExperimentRunner(worktree_indata)
+    runner.delete_experiments(branches=["perturb_1"], hard=True, remove_repo_dir=True)
+
+    assert notes.read_text() == "keep me"
+    assert str(missing) in listed_worktrees(test_path)
+    assert not (test_path / "perturb_1" / REPO_DIR).exists()

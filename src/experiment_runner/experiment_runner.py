@@ -246,15 +246,18 @@ class ExperimentRunner(BaseExperiment):
             raise ValueError("No branches specified for delete and no running_branches available.")
         experiment_paths = [Path(self.test_path) / branch / self.repository_directory for branch in target_branches]
 
+        worktrees = self._other_worktrees() if hard else {}
         # Validate the whole batch before even the first sweep can modify an archive.
         for expt_path, branch in zip(experiment_paths, target_branches):
             self._assert_safe_under_test_path(expt_path)
             if expt_path.parent.resolve() in (Path(self.test_path).resolve(), self.base_directory.resolve()):
                 raise ValueError(f"Unsafe experiment directory for branch '{branch}': {expt_path}")
             if expt_path.exists():
-                self._check_worktree(expt_path, branch)
-
-        removed_worktree = False
+                linked = self._check_worktree(expt_path, branch)
+                if hard and linked != (expt_path.resolve() in worktrees):
+                    raise RuntimeError(f"Inconsistent worktree registration for {expt_path}.")
+                if worktrees.get(expt_path.resolve()):
+                    raise RuntimeError(f"Cannot remove locked worktree {expt_path}.")
         for expt_path, branch in zip(experiment_paths, target_branches):
             if not expt_path.exists():
                 print(f"-- Experiment path does not exist, skipping delete: {expt_path}")
@@ -267,13 +270,17 @@ class ExperimentRunner(BaseExperiment):
             print(f"-- Dry_run {dry_run}; Delete: {branch}: {' '.join(cmd)} in {expt_path}")
             if not dry_run:
                 subprocess.run(cmd, cwd=expt_path, check=True, text=True)
-                if hard:
-                    removed_worktree = removed_worktree or self._base_worktree_head(expt_path) is not None
+                if hard and expt_path.resolve() in worktrees:
+                    subprocess.run(
+                        ["git", "worktree", "remove", "--", str(expt_path.resolve())],
+                        cwd=self.base_directory,
+                        check=True,
+                        text=True,
+                    )
+                    if not any(expt_path.parent.iterdir()):
+                        expt_path.parent.rmdir()
+                elif hard:
                     shutil.rmtree(expt_path.parent)
-
-        # make the base repository forget the worktrees whose directories were removed
-        if removed_worktree:
-            subprocess.run(["git", "worktree", "prune"], cwd=self.base_directory, check=True, text=True)
 
         # remove base repository directory if no branches are using it
         if not (hard and remove_repo_dir):
@@ -308,24 +315,26 @@ class ExperimentRunner(BaseExperiment):
             shutil.rmtree(self.base_directory)
             print(f"-- Removed repository directory: {self.base_directory}")
 
-    def _other_worktrees(self) -> list[Path]:
-        """
-        Worktrees that share the git repository of the base directory, other than the base directory itself.
-        """
+    def _other_worktrees(self) -> dict[Path, bool]:
+        """Map linked paths to their lock status, including temporarily missing checkouts."""
         if not (self.base_directory / ".git").is_dir():
-            return []
+            return {}
 
         listing = subprocess.run(
-            ["git", "worktree", "list", "--porcelain"],
+            ["git", "worktree", "list", "--porcelain", "-z"],
             cwd=self.base_directory,
             check=True,
             capture_output=True,
             text=True,
         ).stdout
-        worktrees = [
-            Path(line.removeprefix("worktree ")) for line in listing.splitlines() if line.startswith("worktree ")
-        ]
-        return [worktree for worktree in worktrees if worktree.resolve() != self.base_directory.resolve()]
+        worktrees = {}
+        for record in listing.split("\0\0"):
+            fields = record.split("\0")
+            if fields[0].startswith("worktree "):
+                path = Path(fields[0].removeprefix("worktree ")).resolve()
+                if path != self.base_directory.resolve():
+                    worktrees[path] = any(field.split(" ", 1)[0] == "locked" for field in fields)
+        return worktrees
 
     def _assert_safe_under_test_path(self, path: Path) -> None:
         """
