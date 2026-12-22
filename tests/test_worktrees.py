@@ -436,3 +436,102 @@ def test_mixed_batch_checks_control_clone_head_before_any_sweep(test_path, workt
         runner.delete_experiments(branches=["perturb_1", "ctrl"], hard=True)
     assert payu_sweeps == []
     assert control.is_dir() and (test_path / "perturb_1" / REPO_DIR).is_dir()
+
+
+@pytest.mark.parametrize(
+    "settings, message",
+    [
+        ("control: /another/checkout", "Unexpected control directory"),
+        ("model: test", "Missing experiment UUID"),
+        ("experiment: ../other", "Unsafe payu archive destination"),
+    ],
+)
+def test_invalid_identity_stops_sweep(test_path, worktree_indata, payu_sweeps, monkeypatch, settings, message):
+    monkeypatch.delenv("PAYU_LAB_PATH", raising=False)
+    worktree_indata["lab_path"] = str(test_path / "lab")
+    directory = test_path / "perturb_1" / REPO_DIR
+    config = directory / "config.yaml"
+    config.write_text(settings + "\n")
+    repo = git.Repo(directory)
+    repo.index.add(["config.yaml"])
+    repo.index.commit("Configure a conflicting experiment")
+
+    with pytest.raises(RuntimeError, match=message):
+        exp_runner.ExperimentRunner(worktree_indata).delete_experiments(branches=["perturb_1"], hard=True)
+    assert payu_sweeps == []
+    assert config.read_text() == settings + "\n"
+
+
+def test_malformed_archive_link_cannot_select_a_laboratory(test_path, worktree_indata, payu_sweeps):
+    directory = test_path / "perturb_1" / REPO_DIR
+    (directory / "archive").symlink_to(test_path / "unrelated" / "first")
+
+    with pytest.raises(RuntimeError, match="Cannot identify the payu laboratory"):
+        exp_runner.ExperimentRunner(worktree_indata).delete_experiments(branches=["perturb_1"])
+    assert payu_sweeps == []
+
+
+def test_linked_lab_resolves_before_work_directory_exists(test_path, worktree_indata, monkeypatch):
+    monkeypatch.delenv("PAYU_LAB_PATH", raising=False)
+    directory = test_path / "perturb_1" / REPO_DIR
+    lab = test_path / "lab"
+    archive = lab / "archive" / "first"
+    archive.mkdir(parents=True)
+    (directory / "archive").symlink_to(archive)
+    (directory / "config.yaml").write_text("model: test\nexperiment: first\nmetadata: {enable: false}\n")
+    repo = git.Repo(directory)
+    repo.index.add(["config.yaml"])
+    repo.index.commit("Set a fixed experiment name")
+    runner = exp_runner.ExperimentRunner(worktree_indata)
+
+    assert runner._laboratory(directory) == lab
+    assert not (directory / "work").exists()
+
+
+@pytest.mark.parametrize("base", ["/short", "/scratch", "."])
+def test_default_laboratory_search_order(test_path, monkeypatch, base):
+    exists = Path.exists
+
+    def available(path):
+        if path in (Path("/short"), Path("/scratch")):
+            return base == "/short" or path == Path(base)
+        return exists(path)
+
+    monkeypatch.setattr(Path, "exists", available)
+    monkeypatch.setenv("PROJECT", "default-project")
+    config = {"model": "test", "user": "alice"}
+    resolve = exp_runner.ExperimentRunner._configured_laboratory
+    assert resolve(test_path, config) == test_path / base / "default-project" / "alice" / "test"
+    config.update(shortpath="../storage", laboratory="ocean")
+    assert resolve(test_path, config) == test_path.parent / "storage" / "alice" / "ocean"
+
+
+def test_hard_delete_rejects_symlink_to_another_branch(test_path, worktree_indata, payu_sweeps):
+    (test_path / "alias").symlink_to(test_path / "perturb_1", target_is_directory=True)
+
+    with pytest.raises(RuntimeError, match="through a symlink"):
+        exp_runner.ExperimentRunner(worktree_indata).delete_experiments(branches=["alias"], hard=True)
+    assert payu_sweeps == []
+    assert (test_path / "perturb_1" / REPO_DIR).is_dir()
+
+
+@pytest.mark.parametrize("branch", [".", REPO_DIR])
+def test_hard_delete_rejects_workspace_and_base_as_branch(test_path, worktree_indata, payu_sweeps, branch):
+    with pytest.raises(ValueError, match="Unsafe experiment directory"):
+        exp_runner.ExperimentRunner(worktree_indata).delete_experiments(branches=[branch], hard=True)
+    assert payu_sweeps == []
+    assert (test_path / REPO_DIR / ".git").is_dir()
+
+
+def test_replaced_checkout_cannot_be_deleted_as_a_clone(test_path, worktree_indata, payu_sweeps):
+    path = test_path / "perturb_2" / REPO_DIR
+    path.rename(test_path / "moved")
+    path.mkdir()
+    notes = path / "notes.txt"
+    notes.write_text("preserve this replacement")
+
+    with pytest.raises(RuntimeError, match="Inconsistent worktree registration"):
+        exp_runner.ExperimentRunner(worktree_indata).delete_experiments(branches=["perturb_1", "perturb_2"], hard=True)
+    assert payu_sweeps == []
+    assert notes.read_text() == "preserve this replacement"
+    assert str(path) in listed_worktrees(test_path)
