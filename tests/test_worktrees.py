@@ -424,3 +424,15 @@ def test_sweep_checks_configured_paths_even_without_links(test_path, worktree_in
     with pytest.raises(RuntimeError, match="safely"):
         exp_runner.ExperimentRunner(worktree_indata).delete_experiments(branches=[branch], hard=True)
     assert payu_sweeps == []
+
+
+@pytest.mark.parametrize("detached", [False, True])
+def test_mixed_batch_checks_control_clone_head_before_any_sweep(test_path, worktree_indata, payu_sweeps, detached):
+    control = test_path / "ctrl" / REPO_DIR
+    repo = git.Repo.clone_from(test_path / REPO_DIR, control, branch="ctrl")
+    repo.git.checkout(*(["--detach"] if detached else ["-b", "other"]))
+    runner = exp_runner.ExperimentRunner(worktree_indata)
+    with pytest.raises(RuntimeError, match="instead of branch 'ctrl'"):
+        runner.delete_experiments(branches=["perturb_1", "ctrl"], hard=True)
+    assert payu_sweeps == []
+    assert control.is_dir() and (test_path / "perturb_1" / REPO_DIR).is_dir()

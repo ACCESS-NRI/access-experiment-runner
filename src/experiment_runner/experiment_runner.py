@@ -365,6 +365,11 @@ class ExperimentRunner(BaseExperiment):
                 raise ValueError(f"Unsafe experiment directory for branch '{branch}': {expt_path}")
             if expt_path.exists():
                 linked = self._check_worktree(expt_path, branch)
+                if not linked and (expt_path / ".git").is_dir():
+                    # A control clone can also have been switched since the last run.
+                    head = (expt_path / ".git" / "HEAD").read_text().strip()
+                    if head != f"ref: refs/heads/{branch}":
+                        raise RuntimeError(f"{expt_path} has HEAD '{head}' instead of branch '{branch}'.")
                 labs[expt_path] = self._laboratory(expt_path, sweep=True)
                 if hard and linked != (expt_path.resolve() in worktrees):
                     raise RuntimeError(f"Inconsistent worktree registration for {expt_path}.")
