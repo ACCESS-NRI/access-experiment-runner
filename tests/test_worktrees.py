@@ -222,3 +222,73 @@ def test_untracked_payu_files_do_not_block_execution(test_path, worktree_indata,
     (test_path / "perturb_1" / REPO_DIR / "payu.log").write_text("untracked")
     exp_runner.ExperimentRunner(worktree_indata).run()
     assert len(patch_runner.pbs.calls) == 3
+
+
+@pytest.mark.parametrize("override", ["plan", "environment", "archive"])
+def test_worktree_commands_use_the_generator_lab(test_path, worktree_indata, monkeypatch, override):
+    import os
+
+    monkeypatch.delenv("PAYU_LAB_PATH", raising=False)
+    path = test_path / "perturb_1" / REPO_DIR
+    lab = test_path / "user's lab"
+    for kind in ("archive", "work"):
+        target = lab / kind / "experiment"
+        target.mkdir(parents=True)
+        (path / kind).symlink_to(target, target_is_directory=True)
+
+    if override == "plan":
+        worktree_indata["lab_path"] = "../user's lab"
+    if override == "environment":
+        monkeypatch.setenv("PAYU_LAB_PATH", "../user's lab")
+        worktree_indata["lab_path"] = "../ignored"
+    previous = os.environ.get("PAYU_LAB_PATH")
+    calls = []
+    real_run = subprocess.run
+
+    def record(cmd, **kwargs):
+        if isinstance(cmd, str) or cmd[0] == "payu":
+            calls.append((cmd, kwargs))
+            return subprocess.CompletedProcess(cmd, 0)
+        return real_run(cmd, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", record)
+    monkeypatch.setattr(exp_runner, "list_branches", lambda **kwargs: None)
+    monkeypatch.setattr("experiment_runner.pbs_job_manager.output_existing_pbs_jobs", lambda: {})
+    worktree_indata.update(running_branches=["perturb_1"], nruns=[1], startfrom_restart=["cold"])
+    runner = exp_runner.ExperimentRunner(worktree_indata)
+    runner.run()
+    runner.delete_experiments(all_branches=True)
+
+    assert [cmd[1] for cmd, _ in calls] == ["sweep", "setup", "run", "sweep"]
+    for cmd, kwargs in calls:
+        assert cmd[-2:] == ["--laboratory", str(lab)]
+        assert kwargs["cwd"] == path
+        assert kwargs["env"].get("PAYU_LAB_PATH") in (None, str(lab))
+    assert os.environ.get("PAYU_LAB_PATH") == previous
+
+
+def test_inconsistent_lab_stops_before_sweeping(test_path, worktree_indata, payu_sweeps, monkeypatch):
+    monkeypatch.delenv("PAYU_LAB_PATH", raising=False)
+    worktree_indata["lab_path"] = "../other"
+    path = test_path / "perturb_2" / REPO_DIR
+    (path / "archive").symlink_to(test_path / "original" / "archive" / "experiment")
+    with pytest.raises(RuntimeError, match="laboratory"):
+        exp_runner.ExperimentRunner(worktree_indata).delete_experiments(all_branches=True)
+    assert payu_sweeps == []
+
+
+def test_clone_restores_lab_override_on_failure(test_path, worktree_indata, monkeypatch):
+    import os
+
+    monkeypatch.setenv("PAYU_LAB_PATH", "../lab")
+
+    def fail_clone(**kwargs):
+        assert kwargs["lab_path"] == test_path / "lab"
+        assert os.environ["PAYU_LAB_PATH"] == str(test_path / "lab")
+        raise RuntimeError("clone failed")
+
+    monkeypatch.setattr(exp_runner, "clone", fail_clone)
+    runner = exp_runner.ExperimentRunner(worktree_indata)
+    with pytest.raises(RuntimeError, match="clone failed"):
+        runner._do_clone(test_path / "ctrl" / REPO_DIR, "ctrl")
+    assert os.environ["PAYU_LAB_PATH"] == "../lab"

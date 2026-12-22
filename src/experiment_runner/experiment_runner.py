@@ -1,9 +1,10 @@
+import os
 from pathlib import Path
 import shutil
 import subprocess
 from payu.branch import clone, list_branches
 from .base_experiment import BaseExperiment
-from .pbs_job_manager import PBSJobManager
+from .pbs_job_manager import PBSJobManager, run_payu
 import git
 
 
@@ -16,6 +17,8 @@ class ExperimentRunner(BaseExperiment):
         super().__init__(indata)
 
         self.pbsjobmanager = PBSJobManager()
+        override = os.environ.get("PAYU_LAB_PATH", self.lab_path)
+        self.lab_path = (self.base_directory / override).resolve() if override else None
 
     def run(self) -> None:
         """
@@ -24,9 +27,29 @@ class ExperimentRunner(BaseExperiment):
         self._print_branches_available()
         all_cloned_directories = self._create_cloned_directory()
 
+        labs = {path: self._laboratory(path) for path in all_cloned_directories}
         for indx, (expt, branch, nrun) in enumerate(zip(all_cloned_directories, self.running_branches, self.nruns)):
             self._generate_restart_symlinks_for_branch(expt, branch, indx)
-            self.pbsjobmanager.pbs_job_runs(expt, nrun)
+            self.pbsjobmanager.pbs_job_runs(expt, nrun, lab_path=labs[expt])
+
+    def _laboratory(self, directory: Path) -> Path | None:
+        """Use the generator's laboratory when no runner override was supplied."""
+        lab = self.lab_path
+        if self._base_worktree_head(directory) is None:
+            return lab
+        for kind in ("archive", "work"):
+            link = directory / kind
+            if not link.is_symlink():
+                continue
+            # Read the original layout before resolving any aliases beneath it.
+            target = link.parent / link.readlink()
+            if target.parent.name != kind:
+                raise RuntimeError(f"Cannot identify the payu laboratory from {link} -> {target}.")
+            linked_lab = target.parent.parent.resolve()
+            if lab is not None and lab != linked_lab:
+                raise RuntimeError(f"Payu laboratory {lab} conflicts with {link} -> {target}. Check lab_path.")
+            lab = linked_lab
+        return lab
 
     def _print_branches_available(self):
         list_branches(config_path=self.base_directory / "config.yaml")
@@ -89,19 +112,27 @@ class ExperimentRunner(BaseExperiment):
         return (gitdir / "HEAD").read_text().strip()
 
     def _do_clone(self, clone_dir: Path, branch: str):
-        clone(
-            repository=str(self.base_directory),
-            directory=clone_dir,
-            branch=branch,
-            keep_uuid=self.keep_uuid,
-            model_type=self.model_type,
-            config_path=self.config_path,
-            lab_path=self.lab_path,
-            new_branch_name=self.new_branch_name,
-            restart_path=self.restart_path,
-            parent_experiment=self.parent_experiment,
-            start_point=self.start_point,
-        )
+        # Payu gives the environment precedence over the explicit clone argument.
+        previous = os.environ.get("PAYU_LAB_PATH")
+        try:
+            if previous:
+                os.environ["PAYU_LAB_PATH"] = str(self.lab_path)
+            clone(
+                repository=str(self.base_directory),
+                directory=clone_dir,
+                branch=branch,
+                keep_uuid=self.keep_uuid,
+                model_type=self.model_type,
+                config_path=self.config_path,
+                lab_path=self.lab_path,
+                new_branch_name=self.new_branch_name,
+                restart_path=self.restart_path,
+                parent_experiment=self.parent_experiment,
+                start_point=self.start_point,
+            )
+        finally:
+            if previous:
+                os.environ["PAYU_LAB_PATH"] = previous
 
     def _update_existing_repo(self, clone_dir: Path, target_ref: str) -> bool:
         """
@@ -248,6 +279,7 @@ class ExperimentRunner(BaseExperiment):
             raise ValueError("No branches specified for delete and no running_branches available.")
         experiment_paths = [Path(self.test_path) / branch / self.repository_directory for branch in target_branches]
 
+        labs = {}
         worktrees = self._other_worktrees() if hard else {}
         # Validate the whole batch before even the first sweep can modify an archive.
         for expt_path, branch in zip(experiment_paths, target_branches):
@@ -256,6 +288,7 @@ class ExperimentRunner(BaseExperiment):
                 raise ValueError(f"Unsafe experiment directory for branch '{branch}': {expt_path}")
             if expt_path.exists():
                 linked = self._check_worktree(expt_path, branch)
+                labs[expt_path] = self._laboratory(expt_path)
                 if hard and linked != (expt_path.resolve() in worktrees):
                     raise RuntimeError(f"Inconsistent worktree registration for {expt_path}.")
                 if worktrees.get(expt_path.resolve()):
@@ -265,13 +298,13 @@ class ExperimentRunner(BaseExperiment):
                 print(f"-- Experiment path does not exist, skipping delete: {expt_path}")
                 continue
 
-            cmd = ["payu", "sweep"]
+            cmd = ["sweep"]
             if hard:
                 cmd.append("--hard")
 
-            print(f"-- Dry_run {dry_run}; Delete: {branch}: {' '.join(cmd)} in {expt_path}")
+            print(f"-- Dry_run {dry_run}; Delete: {branch}: payu {' '.join(cmd)} in {expt_path}")
             if not dry_run:
-                subprocess.run(cmd, cwd=expt_path, check=True, text=True)
+                run_payu(expt_path, *cmd, lab_path=labs[expt_path])
                 if hard and expt_path.resolve() in worktrees:
                     subprocess.run(
                         ["git", "worktree", "remove", "--", str(expt_path.resolve())],

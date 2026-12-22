@@ -113,6 +113,11 @@ The runner checks the branch and stops if a worktree has staged or unstaged chan
 Commit or stash those edits before running or sweeping. Untracked payu output does not block a run.
 Hard deletion respects Git worktree locks and leaves other worktree registrations intact.
 
+The runner uses the laboratory linked by the worktree's `archive` or `work` directory.
+If you set `lab_path` or `PAYU_LAB_PATH`, use the same value as the generator. Relative overrides
+are resolved from the base repository. The environment variable takes precedence. A conflict with
+an existing link stops the run or sweep.
+
 For worktree branches, the experiment UUID comes from the generator's `keep_uuid` and `new_uuid` settings. The runner's
 `keep_uuid` only applies to the branches it clones.
 
