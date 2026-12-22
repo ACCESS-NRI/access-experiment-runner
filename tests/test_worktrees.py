@@ -292,3 +292,48 @@ def test_clone_restores_lab_override_on_failure(test_path, worktree_indata, monk
     with pytest.raises(RuntimeError, match="clone failed"):
         runner._do_clone(test_path / "ctrl" / REPO_DIR, "ctrl")
     assert os.environ["PAYU_LAB_PATH"] == "../lab"
+
+
+@pytest.mark.parametrize("hard", [False, True])
+def test_real_payu_sweep_is_limited_to_one_generated_experiment(test_path, worktree_indata, monkeypatch, hard):
+    from payu.metadata import HARD_SWEPT_UUID
+    from ruamel.yaml import YAML
+
+    monkeypatch.delenv("PAYU_LAB_PATH", raising=False)
+    lab = test_path / "lab"
+    branches = ["perturb_1", "perturb_2"]
+    for index, branch in enumerate(branches, 1):
+        path = test_path / branch / REPO_DIR
+        uuid = f"{index:08d}-abcd-4321-8123-123456789abc"
+        name = f"{REPO_DIR}-{branch}-{uuid[:8]}"
+        (path / "config.yaml").write_text("model: test\nqueue: normal\n")
+        metadata = path / "metadata.yaml"
+        metadata.write_text(f"experiment_uuid: {uuid}\n")
+        repo = git.Repo(path)
+        repo.index.add(["config.yaml", "metadata.yaml"])
+        repo.index.commit("Configure a local payu test experiment")
+        for kind in ["archive", "work"]:
+            target = lab / kind / name
+            target.mkdir(parents=True)
+            (target / "marker").write_text(branch)
+            (path / kind).symlink_to(target, target_is_directory=True)
+        (path / "archive" / "metadata.yaml").write_bytes(metadata.read_bytes())
+
+    first = test_path / branches[0] / REPO_DIR
+    second = test_path / branches[1] / REPO_DIR
+    original = (second / "metadata.yaml").read_bytes()
+    archive = (first / "archive").resolve(strict=True)
+    work = (first / "work").resolve(strict=True)
+    first_id = YAML(typ="safe").load(first / "metadata.yaml")["experiment_uuid"]
+    worktree_indata["lab_path"] = "../lab"
+    runner = exp_runner.ExperimentRunner(worktree_indata)
+    runner.delete_experiments(branches=[branches[0]], hard=hard)
+
+    assert not work.exists()
+    assert archive.exists() is not hard
+    assert first.exists() is not hard
+    saved = git.Repo(test_path / REPO_DIR).git.show(f"{branches[0]}:metadata.yaml")
+    assert YAML(typ="safe").load(saved)["experiment_uuid"] == (HARD_SWEPT_UUID if hard else first_id)
+    assert (second / "archive" / "metadata.yaml").read_bytes() == original
+    assert (second / "work" / "marker").read_text() == branches[1]
+    assert (second / "archive" / "marker").read_text() == branches[1]
