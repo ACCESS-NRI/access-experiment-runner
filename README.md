@@ -117,7 +117,8 @@ The runner allows the payu `archive` and `work` links, respects locks and leaves
 The runner uses the laboratory linked by the worktree's `archive` or `work` directory.
 If you set `lab_path` or `PAYU_LAB_PATH`, use the same value as the generator. Relative overrides
 are resolved from the base repository. The environment variable takes precedence. A conflict with
-an existing link stops the run or sweep.
+an existing link stops the run or sweep. Use laboratory paths without spaces, quotes or backslashes
+for cleanup because payu 1.4 splits the removal command internally.
 
 For worktree branches, the experiment UUID comes from the generator's `keep_uuid` and `new_uuid` settings. The runner's
 `keep_uuid` only applies to the branches it clones.

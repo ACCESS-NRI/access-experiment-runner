@@ -1,8 +1,11 @@
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 from payu.branch import clone, list_branches
+from payu.fsops import read_config
+from payu.metadata import Metadata
 from .base_experiment import BaseExperiment
 from .pbs_job_manager import PBSJobManager, run_payu
 import git
@@ -27,16 +30,33 @@ class ExperimentRunner(BaseExperiment):
         self._print_branches_available()
         all_cloned_directories = self._create_cloned_directory()
 
-        labs = {path: self._laboratory(path) for path in all_cloned_directories}
+        labs = {path: self._laboratory(path, sweep=(path / "work").is_dir()) for path in all_cloned_directories}
         for indx, (expt, branch, nrun) in enumerate(zip(all_cloned_directories, self.running_branches, self.nruns)):
             self._generate_restart_symlinks_for_branch(expt, branch, indx)
             self.pbsjobmanager.pbs_job_runs(expt, nrun, lab_path=labs[expt])
 
-    def _laboratory(self, directory: Path) -> Path | None:
+    @staticmethod
+    def _check_sweep_path(path: Path) -> None:
+        # Payu 1.4 splits its removal command internally, even with an argv-based caller.
+        try:
+            if shlex.split(str(path)) == [str(path)]:
+                return
+        except ValueError:
+            pass
+        raise RuntimeError(f"Payu cannot safely sweep {path}. Use a path without spaces, quotes or escapes.")
+
+    def _laboratory(self, directory: Path, *, sweep: bool = False) -> Path | None:
         """Use the generator's laboratory when no runner override was supplied."""
         lab = self.lab_path
-        if self._base_worktree_head(directory) is None:
+        if sweep and lab is not None:
+            self._check_sweep_path(lab)
+        head = self._base_worktree_head(directory)
+        if head is None:
             return lab
+        config_path = directory / "config.yaml"
+        config = read_config(config_path)
+        if Path(config["control_path"]) != directory.resolve():
+            raise RuntimeError(f"Unexpected control directory in {config_path}. Remove the control override.")
         for kind in ("archive", "work"):
             link = directory / kind
             if not link.is_symlink():
@@ -49,6 +69,24 @@ class ExperimentRunner(BaseExperiment):
             if lab is not None and lab != linked_lab:
                 raise RuntimeError(f"Payu laboratory {lab} conflicts with {link} -> {target}. Check lab_path.")
             lab = linked_lab
+        if lab is not None:
+            branch = head.removeprefix("ref: refs/heads/")
+            metadata = Metadata(lab / "archive", config_path=config_path, control_path=directory, branch=branch)
+            if metadata.enabled and not metadata.uuid and not config.get("experiment"):
+                raise RuntimeError(f"Missing experiment UUID in {directory}. Rerun the generator.")
+            metadata.set_experiment_name()
+            for kind in ("archive", "work"):
+                link = directory / kind
+                expected = lab / kind / metadata.experiment_name
+                if (lab / kind).resolve() not in expected.resolve().parents or expected.is_symlink():
+                    raise RuntimeError(f"Unsafe payu {kind} destination: {expected}")
+                if kind == "archive" and metadata.enabled and expected.exists():
+                    if not metadata.has_archive(metadata.experiment_name):
+                        raise RuntimeError(f"The archive UUID does not match {directory}. Refusing to use {expected}.")
+                if link.is_symlink() and link.resolve() != expected.resolve():
+                    raise RuntimeError(f"Unexpected {kind} link in {directory}. Expected {expected}.")
+                if sweep:
+                    self._check_sweep_path(expected)
         return lab
 
     def _print_branches_available(self):
@@ -297,7 +335,7 @@ class ExperimentRunner(BaseExperiment):
                 raise ValueError(f"Unsafe experiment directory for branch '{branch}': {expt_path}")
             if expt_path.exists():
                 linked = self._check_worktree(expt_path, branch)
-                labs[expt_path] = self._laboratory(expt_path)
+                labs[expt_path] = self._laboratory(expt_path, sweep=True)
                 if hard and linked != (expt_path.resolve() in worktrees):
                     raise RuntimeError(f"Inconsistent worktree registration for {expt_path}.")
                 if worktrees.get(expt_path.resolve()):

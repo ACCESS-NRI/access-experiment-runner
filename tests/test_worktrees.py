@@ -230,16 +230,20 @@ def test_worktree_commands_use_the_generator_lab(test_path, worktree_indata, mon
 
     monkeypatch.delenv("PAYU_LAB_PATH", raising=False)
     path = test_path / "perturb_1" / REPO_DIR
-    lab = test_path / "user's lab"
+    lab = test_path / "custom-lab"
+    (path / "config.yaml").write_text("model: test\nexperiment: experiment\nmetadata: {enable: false}\n")
+    repo = git.Repo(path)
+    repo.index.add(["config.yaml"])
+    repo.index.commit("Use a fixed experiment name")
     for kind in ("archive", "work"):
         target = lab / kind / "experiment"
         target.mkdir(parents=True)
         (path / kind).symlink_to(target, target_is_directory=True)
 
     if override == "plan":
-        worktree_indata["lab_path"] = "../user's lab"
+        worktree_indata["lab_path"] = "../custom-lab"
     if override == "environment":
-        monkeypatch.setenv("PAYU_LAB_PATH", "../user's lab")
+        monkeypatch.setenv("PAYU_LAB_PATH", "../custom-lab")
         worktree_indata["lab_path"] = "../ignored"
     previous = os.environ.get("PAYU_LAB_PATH")
     calls = []
@@ -273,7 +277,7 @@ def test_inconsistent_lab_stops_before_sweeping(test_path, worktree_indata, payu
     path = test_path / "perturb_2" / REPO_DIR
     (path / "archive").symlink_to(test_path / "original" / "archive" / "experiment")
     with pytest.raises(RuntimeError, match="laboratory"):
-        exp_runner.ExperimentRunner(worktree_indata).delete_experiments(all_branches=True)
+        exp_runner.ExperimentRunner(worktree_indata).delete_experiments(branches=["perturb_2"])
     assert payu_sweeps == []
 
 
@@ -348,3 +352,41 @@ def test_untracked_file_stops_hard_delete_before_sweep(test_path, worktree_indat
     assert notes.read_text() == "keep me"
     assert payu_sweeps == []
     assert (test_path / "perturb_1" / REPO_DIR).is_dir()
+
+
+@pytest.mark.parametrize("folder", ["shared lab", "user's lab", "path\\name"])
+def test_sweep_rejects_paths_payu_would_split(test_path, worktree_indata, payu_sweeps, monkeypatch, folder):
+    monkeypatch.delenv("PAYU_LAB_PATH", raising=False)
+    worktree_indata["lab_path"] = str(test_path / folder)
+    with pytest.raises(RuntimeError, match="safely"):
+        exp_runner.ExperimentRunner(worktree_indata).delete_experiments(branches=["perturb_1"], hard=True)
+    assert payu_sweeps == []
+
+
+def test_wrong_archive_link_stops_before_payu(test_path, worktree_indata, payu_sweeps):
+    path = test_path / "perturb_1" / REPO_DIR
+    (path / "config.yaml").write_text("model: test\nexperiment: first\n")
+    repo = git.Repo(path)
+    repo.index.add(["config.yaml"])
+    repo.index.commit("Set the experiment name")
+    (path / "archive").symlink_to(test_path / "lab" / "archive" / "other")
+    with pytest.raises(RuntimeError, match="archive"):
+        exp_runner.ExperimentRunner(worktree_indata).delete_experiments(branches=["perturb_1"])
+    assert payu_sweeps == []
+
+
+def test_sweep_rejects_a_fixed_archive_with_another_uuid(test_path, worktree_indata, payu_sweeps, monkeypatch):
+    monkeypatch.delenv("PAYU_LAB_PATH", raising=False)
+    path = test_path / "perturb_1" / REPO_DIR
+    repo = git.Repo(path)
+    (path / "config.yaml").write_text("model: test\nexperiment: shared\n")
+    (path / "metadata.yaml").write_text("experiment_uuid: first\n")
+    repo.index.add(["config.yaml", "metadata.yaml"])
+    repo.index.commit("Use a fixed archive")
+    archive = test_path / "lab" / "archive" / "shared"
+    archive.mkdir(parents=True)
+    (archive / "metadata.yaml").write_text("experiment_uuid: second\n")
+    (path / "archive").symlink_to(archive)
+    with pytest.raises(RuntimeError, match="archive UUID"):
+        exp_runner.ExperimentRunner(worktree_indata).delete_experiments(branches=["perturb_1"], hard=True)
+    assert payu_sweeps == []
