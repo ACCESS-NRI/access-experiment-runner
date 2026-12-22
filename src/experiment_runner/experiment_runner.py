@@ -41,15 +41,7 @@ class ExperimentRunner(BaseExperiment):
         all_cloned_directories = [Path(self.test_path) / b / self.repository_directory for b in self.running_branches]
 
         for clone_dir, branch in zip(all_cloned_directories, self.running_branches):
-            worktree_head = self._base_worktree_head(clone_dir)
-            if worktree_head is not None:
-                # made by the experiment generator with `use_worktrees`: it shares its branches
-                # with the base repository, so there is nothing to clone, fetch or pull
-                if worktree_head != f"ref: refs/heads/{branch}":
-                    raise RuntimeError(
-                        f"{clone_dir} is a worktree of {self.base_directory}, but its HEAD is "
-                        f"'{worktree_head}' instead of branch '{branch}'."
-                    )
+            if self._check_worktree(clone_dir, branch):
                 print(f"-- Test dir: {clone_dir} is a worktree of {self.base_directory}, using it as it is.")
             elif clone_dir.exists():
                 print(f"-- Test dir: {clone_dir} already exists, skipping cloning.")
@@ -60,6 +52,19 @@ class ExperimentRunner(BaseExperiment):
                 self._do_clone(clone_dir, branch)
 
         return all_cloned_directories
+
+    def _check_worktree(self, directory: Path, branch: str) -> bool:
+        """Require the expected branch and base repository before using a linked checkout."""
+        if directory.is_symlink() or directory.parent.is_symlink():
+            raise RuntimeError(f"Refusing to use an experiment directory through a symlink: {directory}")
+        head = self._base_worktree_head(directory)
+        if head is None:
+            if (directory / ".git").is_file():
+                raise RuntimeError(f"{directory} is not a worktree of {self.base_directory}.")
+            return False
+        if head != f"ref: refs/heads/{branch}":
+            raise RuntimeError(f"{directory} has HEAD '{head}' instead of branch '{branch}'.")
+        return True
 
     def _base_worktree_head(self, directory: Path) -> str | None:
         """
@@ -241,13 +246,19 @@ class ExperimentRunner(BaseExperiment):
             raise ValueError("No branches specified for delete and no running_branches available.")
         experiment_paths = [Path(self.test_path) / branch / self.repository_directory for branch in target_branches]
 
+        # Validate the whole batch before even the first sweep can modify an archive.
+        for expt_path, branch in zip(experiment_paths, target_branches):
+            self._assert_safe_under_test_path(expt_path)
+            if expt_path.parent.resolve() in (Path(self.test_path).resolve(), self.base_directory.resolve()):
+                raise ValueError(f"Unsafe experiment directory for branch '{branch}': {expt_path}")
+            if expt_path.exists():
+                self._check_worktree(expt_path, branch)
+
         removed_worktree = False
         for expt_path, branch in zip(experiment_paths, target_branches):
             if not expt_path.exists():
                 print(f"-- Experiment path does not exist, skipping delete: {expt_path}")
                 continue
-
-            self._assert_safe_under_test_path(expt_path)
 
             cmd = ["payu", "sweep"]
             if hard:

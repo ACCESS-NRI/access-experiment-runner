@@ -149,3 +149,27 @@ def test_remove_repo_dir_removes_it_once_no_worktree_is_left(test_path, worktree
     runner.delete_experiments(all_branches=True, hard=True, remove_repo_dir=True)
 
     assert not (test_path / REPO_DIR).exists()
+
+
+@pytest.mark.parametrize("hard", [False, True])
+@pytest.mark.parametrize("detached", [False, True])
+def test_delete_checks_all_heads_before_any_sweep(test_path, worktree_indata, payu_sweeps, hard, detached):
+    first = test_path / "perturb_1" / REPO_DIR
+    second = test_path / "perturb_2" / REPO_DIR
+    repo = git.Repo(second)
+    repo.git.checkout(*(["--detach"] if detached else ["-b", "other"]))
+
+    with pytest.raises(RuntimeError, match="perturb_2"):
+        exp_runner.ExperimentRunner(worktree_indata).delete_experiments(branches=["perturb_1", "perturb_2"], hard=hard)
+    assert payu_sweeps == []
+    assert first.exists() and second.exists()
+
+
+def test_delete_rejects_a_worktree_of_another_repo(test_path, worktree_indata, payu_sweeps, tmp_path):
+    other = init_repo(tmp_path / "other")
+    path = test_path / "foreign" / REPO_DIR
+    other.git.worktree("add", "-b", "foreign", str(path))
+
+    with pytest.raises(RuntimeError, match="foreign"):
+        exp_runner.ExperimentRunner(worktree_indata).delete_experiments(branches=["foreign"])
+    assert payu_sweeps == []
