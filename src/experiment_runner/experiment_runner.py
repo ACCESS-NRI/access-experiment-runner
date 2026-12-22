@@ -1,4 +1,5 @@
 import os
+import pwd
 from pathlib import Path
 import shlex
 import shutil
@@ -74,14 +75,18 @@ class ExperimentRunner(BaseExperiment):
         lab = self._linked_laboratory(directory) if head else self._clone_laboratory(directory.parent.name)
         if sweep and lab is not None:
             self._check_sweep_path(lab)
-        if head is None:
-            return lab
         config_path = directory / "config.yaml"
+        if not config_path.is_file() or (head is None and not sweep):
+            return lab
         config = read_config(config_path)
+        if sweep and lab is None:
+            lab = self._configured_laboratory(directory, config)
+            if lab is not None:
+                self._check_sweep_path(lab)
         if Path(config["control_path"]) != directory.resolve():
             raise RuntimeError(f"Unexpected control directory in {config_path}. Remove the control override.")
         if lab is not None:
-            branch = head.removeprefix("ref: refs/heads/")
+            branch = head.removeprefix("ref: refs/heads/") if head else directory.parent.name
             metadata = Metadata(lab / "archive", config_path=config_path, control_path=directory, branch=branch)
             if metadata.enabled and not metadata.uuid and not config.get("experiment"):
                 raise RuntimeError(f"Missing experiment UUID in {directory}. Rerun the generator.")
@@ -99,6 +104,20 @@ class ExperimentRunner(BaseExperiment):
                 if sweep:
                     self._check_sweep_path(expected)
         return lab
+
+    @staticmethod
+    def _configured_laboratory(directory: Path, config: dict) -> Path | None:
+        """Follow payu's default selection without initialising the laboratory during preflight."""
+        name = config.get("laboratory", config.get("model"))
+        if not name:
+            return None
+        if Path(name).is_absolute():
+            return Path(name)
+        base = next(path for path in (Path("/short"), Path("/scratch"), Path(".")) if path.exists())
+        project = config.get("project", os.environ.get("PROJECT", ""))
+        shortpath = Path(config.get("shortpath", base / project))
+        user = config.get("user", pwd.getpwuid(os.getuid()).pw_name)
+        return (directory / shortpath / user / name).resolve()
 
     def _print_branches_available(self):
         list_branches(config_path=self.base_directory / "config.yaml")

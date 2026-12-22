@@ -404,3 +404,23 @@ def test_control_clone_and_launch_reuse_base_laboratory(test_path, worktree_inda
     assert patch_runner.payu.clone_calls[0]["kwargs"]["lab_path"] == lab
     assert labs[0] == lab
     assert labs[1:] == [None, None]
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_sweep_checks_configured_paths_even_without_links(test_path, worktree_indata, payu_sweeps, monkeypatch, linked):
+    monkeypatch.delenv("PAYU_LAB_PATH", raising=False)
+    branch = "perturb_1" if linked else "ctrl"
+    directory = test_path / branch / REPO_DIR
+    if not linked:
+        git.Repo.clone_from(test_path / REPO_DIR, directory, branch=branch)
+    config = directory / "config.yaml"
+    config.write_text(
+        f"model: test\nlaboratory: {test_path}/shared lab\nmetadata: {{enable: false}}\nexperiment: fixed\n"
+    )
+    repo = git.Repo(directory)
+    repo.index.add(["config.yaml"])
+    repo.index.commit("Use a custom laboratory with no links")
+
+    with pytest.raises(RuntimeError, match="safely"):
+        exp_runner.ExperimentRunner(worktree_indata).delete_experiments(branches=[branch], hard=True)
+    assert payu_sweeps == []
