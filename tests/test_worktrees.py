@@ -197,3 +197,28 @@ def test_hard_delete_preserves_missing_registrations_and_sibling_files(test_path
     assert notes.read_text() == "keep me"
     assert str(missing) in listed_worktrees(test_path)
     assert not (test_path / "perturb_1" / REPO_DIR).exists()
+
+
+@pytest.mark.parametrize("staged", [False, True])
+def test_run_rejects_tracked_edits_before_submission(test_path, worktree_indata, patch_runner, staged):
+    path = test_path / "perturb_2" / REPO_DIR
+    (path / "config.yaml").write_text("queue: express\n")
+    if staged:
+        git.cmd.Git(path).add("config.yaml")
+    with pytest.raises(RuntimeError, match="uncommitted"):
+        exp_runner.ExperimentRunner(worktree_indata).run()
+    assert patch_runner.pbs.calls == []
+
+
+def test_dirty_worktree_blocks_sweep(test_path, worktree_indata, payu_sweeps):
+    path = test_path / "perturb_1" / REPO_DIR
+    (path / "config.yaml").write_text("queue: express\n")
+    with pytest.raises(RuntimeError, match="uncommitted"):
+        exp_runner.ExperimentRunner(worktree_indata).delete_experiments(branches=["perturb_1"])
+    assert payu_sweeps == []
+
+
+def test_untracked_payu_files_do_not_block_execution(test_path, worktree_indata, patch_runner):
+    (test_path / "perturb_1" / REPO_DIR / "payu.log").write_text("untracked")
+    exp_runner.ExperimentRunner(worktree_indata).run()
+    assert len(patch_runner.pbs.calls) == 3

@@ -109,6 +109,10 @@ If the experiment generator ran with `use_worktrees: true`, each perturbation br
 doesn't fetch or pull, because the generator commits to them directly. Branches without a worktree, such as the control
 branch, are cloned as before.
 
+The runner checks the branch and stops if a worktree has staged or unstaged changes to tracked files.
+Commit or stash those edits before running or sweeping. Untracked payu output does not block a run.
+Hard deletion respects Git worktree locks and leaves other worktree registrations intact.
+
 For worktree branches, the experiment UUID comes from the generator's `keep_uuid` and `new_uuid` settings. The runner's
 `keep_uuid` only applies to the branches it clones.
 

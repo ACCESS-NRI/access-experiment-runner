@@ -64,6 +64,8 @@ class ExperimentRunner(BaseExperiment):
             return False
         if head != f"ref: refs/heads/{branch}":
             raise RuntimeError(f"{directory} has HEAD '{head}' instead of branch '{branch}'.")
+        if git.cmd.Git(directory).status("--porcelain", "--untracked-files=no"):
+            raise RuntimeError(f"Commit or stash uncommitted changes in {directory} before running or sweeping it.")
         return True
 
     def _base_worktree_head(self, directory: Path) -> str | None:
