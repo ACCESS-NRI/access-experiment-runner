@@ -70,6 +70,26 @@ jobs:
           label: main
           token: ${{ secrets.ANACONDA_TOKEN }}
 
+  github-release:
+    name: Create GitHub Release
+    needs: [pypi-publish, conda]
+    if: github.repository == 'ACCESS-NRI/access-experiment-runner' && github.ref_type == 'tag' && !github.event.deleted
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Generate release notes for the published tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null; then
+            echo "Release $TAG already exists."
+            exit 0
+          fi
+          gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes
+
   deploy-payu-dev:
     name: Deploy payu-dev environment
     needs: [pypi-publish, conda]
