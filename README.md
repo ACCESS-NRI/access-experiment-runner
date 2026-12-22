@@ -21,6 +21,9 @@ The ACCESS experient runner documentation can be found at: https://access-experi
   - Detects already running or queued jobs and avoids redundant submissions—quickly skips duplicates with a user notification.
 
 ## Installation
+
+The runner requires Python 3.11 or later.
+
 ### User setup
 The `experiment-runner` is installed in the `payu-dev` conda environment, hence loading `payu/dev` would directly make experiment-runner available for use.
 ```

@@ -6,6 +6,7 @@ authors = [
   { name = "Minghang Li", email = "Minghang.Li1@anu.edu.au" }
 ]
 readme = "README.md"
+requires-python = ">=3.11"
 keywords = ["experiment runner", "workflow", "access", "payu"]
 license = { text = "Apache-2.0" }
 classifiers = [
