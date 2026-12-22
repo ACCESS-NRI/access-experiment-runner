@@ -111,7 +111,8 @@ branch, are cloned as before.
 
 The runner checks the branch and stops if a worktree has staged or unstaged changes to tracked files.
 Commit or stash those edits before running or sweeping. Untracked payu output does not block a run.
-Hard deletion respects Git worktree locks and leaves other worktree registrations intact.
+Before hard deletion, move or commit untracked files that would prevent Git from removing the worktree.
+The runner allows the payu `archive` and `work` links, respects locks and leaves other registrations intact.
 
 The runner uses the laboratory linked by the worktree's `archive` or `work` directory.
 If you set `lab_path` or `PAYU_LAB_PATH`, use the same value as the generator. Relative overrides

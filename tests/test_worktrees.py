@@ -337,3 +337,14 @@ def test_real_payu_sweep_is_limited_to_one_generated_experiment(test_path, workt
     assert (second / "archive" / "metadata.yaml").read_bytes() == original
     assert (second / "work" / "marker").read_text() == branches[1]
     assert (second / "archive" / "marker").read_text() == branches[1]
+
+
+def test_untracked_file_stops_hard_delete_before_sweep(test_path, worktree_indata, payu_sweeps):
+    notes = test_path / "perturb_2" / REPO_DIR / "notes.txt"
+    notes.write_text("keep me")
+    runner = exp_runner.ExperimentRunner(worktree_indata)
+    with pytest.raises(RuntimeError, match="notes.txt"):
+        runner.delete_experiments(branches=["perturb_1", "perturb_2"], hard=True)
+    assert notes.read_text() == "keep me"
+    assert payu_sweeps == []
+    assert (test_path / "perturb_1" / REPO_DIR).is_dir()

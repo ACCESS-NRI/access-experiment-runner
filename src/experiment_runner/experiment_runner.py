@@ -91,6 +91,15 @@ class ExperimentRunner(BaseExperiment):
             raise RuntimeError(f"Commit or stash uncommitted changes in {directory} before running or sweeping it.")
         return True
 
+    @staticmethod
+    def _check_removable(directory: Path) -> None:
+        """Detect files that would make Git refuse removal after a successful hard sweep."""
+        files = git.cmd.Git(directory).ls_files("--others", "--exclude-standard", "-z")
+        for name in files.split("\0"):
+            if not name or (name in {"work", "archive"} and (directory / name).is_symlink()):
+                continue
+            raise RuntimeError(f"Move or commit untracked file {directory / name} before hard deletion.")
+
     def _base_worktree_head(self, directory: Path) -> str | None:
         """
         If `directory` is a git worktree of the base repository, return its HEAD (for example
@@ -293,6 +302,9 @@ class ExperimentRunner(BaseExperiment):
                     raise RuntimeError(f"Inconsistent worktree registration for {expt_path}.")
                 if worktrees.get(expt_path.resolve()):
                     raise RuntimeError(f"Cannot remove locked worktree {expt_path}.")
+                if hard and linked:
+                    self._check_removable(expt_path)
+
         for expt_path, branch in zip(experiment_paths, target_branches):
             if not expt_path.exists():
                 print(f"-- Experiment path does not exist, skipping delete: {expt_path}")
