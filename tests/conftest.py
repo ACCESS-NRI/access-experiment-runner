@@ -129,7 +129,7 @@ class DummyPbsJobManager:
     def __init__(self):
         self.calls = []
 
-    def pbs_job_runs(self, expt: Path, nrun: int):
+    def pbs_job_runs(self, expt: Path, nrun: int, *, lab_path=None):
         self.calls.append((expt, nrun))
 
 

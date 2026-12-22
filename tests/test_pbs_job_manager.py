@@ -69,7 +69,7 @@ def test_pbs_job_runs_not_duplicated(tmp_path, monkeypatch):
     # capture start args
     called = {}
 
-    def dummy_start(self, path, nruns, duplicated):
+    def dummy_start(self, path, nruns, duplicated, *, lab_path=None):
         called["args"] = (path, nruns, duplicated)
 
     monkeypatch.setattr(PBSJobManager, "_check_duplicated_jobs", dummy_check, raising=True)
@@ -103,7 +103,7 @@ def test_pbs_job_runs_with_duplicated(tmp_path, monkeypatch):
 
     called_start = {}
 
-    def dummy_start(self, path, nruns, duplicated):
+    def dummy_start(self, path, nruns, duplicated, *, lab_path=None):
         called_start["args"] = (path, nruns, duplicated)
 
     monkeypatch.setattr(PBSJobManager, "_check_duplicated_jobs", dummy_check, raising=True)
@@ -161,7 +161,7 @@ def test_start_experiment_runs_counts_and_starts(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr("subprocess.run", dummy_run, raising=True)
 
     pbs_job_manager._start_experiment_runs(current_path, nruns=3, duplicated=False)
-    assert runs and "payu run -n 2 -f" in runs[0]
+    assert runs == [["payu", "run", "-n", "2", "-f"]]
 
     # considering all completed runs, no new runs needed
     runs.clear()
@@ -190,4 +190,4 @@ def test_clean_workspace_removes_work_dir(tmp_path, monkeypatch):
 
     monkeypatch.setattr("subprocess.run", dummy_run, raising=True)
     pbs_job_manager._clean_workspace(current_path)
-    assert calls and "payu sweep && payu setup" in calls[0]
+    assert calls == [["payu", "sweep"], ["payu", "setup"]]

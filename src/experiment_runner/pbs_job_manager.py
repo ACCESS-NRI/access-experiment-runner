@@ -8,10 +8,21 @@ This module provides utilities for managing PBS jobs, including:
 - Starting new PBS runs.
 """
 
+import os
 from pathlib import Path
 import subprocess
 
 GADI_PREFIX = "gadi.nci.org.au:"
+
+
+def run_payu(path: Path, *args: str, lab_path: Path | None = None) -> None:
+    """Use one laboratory for the client and the environment payu sends to PBS."""
+    cmd = ["payu", *args]
+    kwargs = {}
+    if lab_path is not None:
+        cmd.extend(["--laboratory", str(lab_path)])
+        kwargs["env"] = {**os.environ, "PAYU_LAB_PATH": str(lab_path)}
+    subprocess.run(cmd, cwd=path, check=True, text=True, **kwargs)
 
 
 def output_existing_pbs_jobs() -> dict:
@@ -104,7 +115,7 @@ class PBSJobManager:
     committing changes to the repo, and starting new experiment runs.
     """
 
-    def pbs_job_runs(self, path: Path, nruns: int) -> None:
+    def pbs_job_runs(self, path: Path, nruns: int, *, lab_path: Path | None = None) -> None:
         """
         Manages PBS job runs by checking for existing jobs, handling duplicates,
         committing changes, and starting experiment runs if no duplication is detected.
@@ -119,7 +130,7 @@ class PBSJobManager:
         duplicated_bool = self._check_duplicated_jobs(path, pbs_jobs)
 
         # start control runs, count existing runs and do additional runs if needed
-        self._start_experiment_runs(path, nruns, duplicated_bool)
+        self._start_experiment_runs(path, nruns, duplicated_bool, lab_path=lab_path)
 
     def _check_duplicated_jobs(self, path: Path, pbs_jobs: dict) -> bool:
         """
@@ -154,7 +165,7 @@ class PBSJobManager:
 
         return duplicated
 
-    def _start_experiment_runs(self, path: Path, nruns: int, duplicated: bool) -> None:
+    def _start_experiment_runs(self, path: Path, nruns: int, duplicated: bool, *, lab_path: Path | None = None) -> None:
         """
         Starts the experiment runs if no duplicate jobs are detected.
 
@@ -166,19 +177,18 @@ class PBSJobManager:
             return
 
         # first clean `work` directory for failed jobs
-        self._clean_workspace(path)
+        self._clean_workspace(path, lab_path=lab_path)
 
         doneruns = len(list(Path(path, "archive").glob("output[0-9][0-9][0-9]*")))
         newruns = nruns - doneruns
         if newruns > 0:
             print(f"\nStarting {newruns} new experiment runs\n")
-            command = f"cd {path} && payu run -n {newruns} -f"
-            subprocess.run(command, shell=True, check=True)
+            run_payu(path, "run", "-n", str(newruns), "-f", lab_path=lab_path)
             print("\n")
         else:
             print(f"-- `{Path(*path.parts[-2:])}` already completed " f"{doneruns} runs, hence no new runs.\n")
 
-    def _clean_workspace(self, path: Path) -> None:
+    def _clean_workspace(self, path: Path, *, lab_path: Path | None = None) -> None:
         """
         Cleans `work` directory for failed jobs.
 
@@ -189,6 +199,6 @@ class PBSJobManager:
         # in case any failed job
         if work_dir.is_symlink() and work_dir.is_dir():
             # Payu sweep && setup to ensure the changes correctly && remove the `work` directory
-            command = f"cd {path} && payu sweep && payu setup"
-            subprocess.run(command, shell=True, check=False)
+            run_payu(path, "sweep", lab_path=lab_path)
+            run_payu(path, "setup", lab_path=lab_path)
             print(f"Clean up a failed job {work_dir} and prepare it for resubmission.")
